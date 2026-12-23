@@ -51,6 +51,9 @@ describe("JSON CLI output", () => {
 		"account view --network --json",
 		"block latest --network --json",
 		"block latest -n -j",
+		"block latest -jv --network --fields number",
+		"block latest --network -vj",
+		"block latest -vjn --fields number",
 		"block latest --fields --json",
 		"block latest -f -j",
 		"block latest --api-key --json",
@@ -69,6 +72,11 @@ describe("JSON CLI output", () => {
 	}
 
 	it("does not expose credentials when a preceding option lacks a value", () => {
+		for (const flag of ["-jn", "-vjf", "-jl"]) {
+			const result = run(["account", "view", flag, "--api-key", "private-fixture"]);
+			expect(result.stderr).not.toContain("private-fixture");
+			expect(failure(result, 2).error).toContain("argument missing");
+		}
 		const args = ["account", "view", "--network", "--api-key", "private-fixture"];
 		const result = run([...args, "--json"]);
 		failure(result, 2);
@@ -92,6 +100,9 @@ describe("JSON CLI output", () => {
 			expect(explicit.stderr).toContain("Tip:");
 		}
 		const valid = run(["block", "latest", "-n", "nile", "-f", "number", "-j"], 200, block);
+		const compact = run(["block", "latest", "-vjnmainnet", "-fnumber"], 200, block);
+		expect(compact.stdout).toBe(valid.stdout);
+		expect(compact.stderr).toBe("");
 		expect(valid.status).toBe(0);
 		expect(JSON.parse(valid.stdout)).toEqual({ number: 123 });
 		expect(valid.stderr).toBe("");

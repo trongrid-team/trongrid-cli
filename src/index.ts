@@ -146,16 +146,35 @@ program.action(() => {
 // or turn a credential into a positional argument.
 async function parseCli(args: string[]) {
 	const end = args.indexOf("--");
-	const flags = end === -1 ? args : args.slice(0, end);
-	const json = flags.includes("--json") || flags.includes("-j");
 	const optionFor = (flag: string) =>
 		program.options.find((option) => option.long === flag || option.short === flag);
+	// Expand short clusters like Commander. A value-taking option owns the
+	// remainder of its token, so the j in "-fjson" is not a JSON flag.
+	const flags = (end === -1 ? args : args.slice(0, end)).flatMap((arg) => {
+		if (!/^-[^-].+/.test(arg)) return [arg];
+		const parts: string[] = [];
+		for (let i = 1; i < arg.length; i++) {
+			const flag = `-${arg[i]}`;
+			const option = optionFor(flag);
+			if (!option || option.required) {
+				parts.push(`-${arg.slice(i)}`);
+				break;
+			}
+			parts.push(flag);
+		}
+		return parts;
+	});
+	const json = flags.includes("--json") || flags.includes("-j");
 
 	for (const [index, flag] of flags.entries()) {
 		const option = optionFor(flag);
 		if (!option?.required) continue;
-		const next = args[index + 1];
-		if (next === "--" || (next && optionFor(next.split("=", 1)[0]))) {
+		const next = flags[index + 1];
+		if (
+			next === undefined ||
+			optionFor(next.split("=", 1)[0]) ||
+			(next.startsWith("-") && optionFor(next.slice(0, 2)))
+		) {
 			program.setOptionValue("json", json);
 			program.error(`error: option '${option.flags}' argument missing`);
 		}
