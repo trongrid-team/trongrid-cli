@@ -66,6 +66,10 @@ export async function fetchTokenTransfers(
 	// Fetch token metadata for decimals + symbol
 	const infoMap = await fetchBatchTrc20Info(client, [contractAddress]);
 	const tokenInfo = infoMap.get(contractAddress);
+	const standard = tokenInfo?.type.toLowerCase().replace("-", "");
+	if (standard === "trc721" || standard === "trc1155") {
+		throw new UsageError(`${standard.toUpperCase()} is not supported by token transfers.`);
+	}
 	const decimals = tokenInfo?.decimals ?? 0;
 	const symbol = tokenInfo?.symbol;
 
@@ -77,7 +81,14 @@ export async function fetchTokenTransfers(
 		const result = event?.result;
 		const from = transferAddress(result?.from ?? result?.src ?? result?.[0]);
 		const to = transferAddress(result?.to ?? result?.dst ?? result?.[1]);
-		const value = transferValue(result?.value ?? result?.wad ?? result?.[2]);
+		// A TRC-721 Transfer uses position 2 for a token ID. Require token
+		// metadata for positional amounts and refuse explicit NFT identifiers.
+		const hasTokenId = result && Object.keys(result).some((key) => /^_?token_?id$/i.test(key));
+		const value = hasTokenId
+			? undefined
+			: transferValue(
+					result?.value ?? result?.wad ?? (standard === "trc20" ? result?.[2] : undefined),
+				);
 		if (!from || !to || value === undefined || !event?.transaction_id) {
 			failures.push(event?.transaction_id || `event #${index + 1} (missing transaction ID)`);
 			continue;

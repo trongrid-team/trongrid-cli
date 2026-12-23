@@ -103,6 +103,26 @@ describe("fetchTokenTransfers", () => {
 		expect(row?.value_unit).toBe("raw");
 	});
 
+	it("does not decode an NFT identifier as an amount", async () => {
+		const args = { 0: FROM_HEX, 1: TO_HEX, 2: "123" };
+		const client = createClient({ network: "mainnet" });
+		for (const type of ["trc721", "TRC-1155"]) {
+			mockFetch(
+				{ data: [{ transaction_id: "nft", result: args }] },
+				{ data: [{ contract_address: CONTRACT_ADDRESS, type }] },
+			);
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				UsageError,
+			);
+		}
+		for (const result of [args, { ...args, tokenId: "123" }]) {
+			mockFetch({ data: [{ transaction_id: "nft", result }] }, { data: [] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				/incomplete.*nft/i,
+			);
+		}
+	});
+
 	it("returns empty array when no events are returned", async () => {
 		mockFetch({ data: [] });
 		const client = createClient({ network: "mainnet" });
