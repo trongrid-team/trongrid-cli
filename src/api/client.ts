@@ -28,9 +28,15 @@ export class TrongridError extends Error {
 	}
 }
 
+type JsonReviver = (key: string, value: unknown, context?: { source?: string }) => unknown;
+
 export interface ApiClient {
 	get<T = unknown>(path: string): Promise<T>;
-	post<T = unknown>(path: string, body?: Record<string, unknown>): Promise<T>;
+	post<T = unknown>(
+		path: string,
+		body?: Record<string, unknown>,
+		reviver?: JsonReviver,
+	): Promise<T>;
 }
 
 export function createClient(options: ClientOptions): ApiClient {
@@ -48,7 +54,7 @@ export function createClient(options: ClientOptions): ApiClient {
 		headers["TRON-PRO-API-KEY"] = options.apiKey;
 	}
 
-	async function request<T>(path: string, init: RequestInit): Promise<T> {
+	async function request<T>(path: string, init: RequestInit, reviver?: JsonReviver): Promise<T> {
 		const url = `${baseUrl}${path}`;
 		let response: Response;
 		try {
@@ -80,15 +86,20 @@ export function createClient(options: ClientOptions): ApiClient {
 			);
 		}
 
+		if (reviver) return JSON.parse(await response.text(), reviver);
 		return response.json() as Promise<T>;
 	}
 
 	return {
 		get: <T = unknown>(path: string) => request<T>(path, { method: "GET" }),
-		post: <T = unknown>(path: string, body?: Record<string, unknown>) =>
-			request<T>(path, {
-				method: "POST",
-				body: body ? JSON.stringify(body) : undefined,
-			}),
+		post: <T = unknown>(path: string, body?: Record<string, unknown>, reviver?: JsonReviver) =>
+			request<T>(
+				path,
+				{
+					method: "POST",
+					body: body ? JSON.stringify(body) : undefined,
+				},
+				reviver,
+			),
 	};
 }
