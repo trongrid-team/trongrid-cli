@@ -54,6 +54,9 @@ describe("JSON CLI output", () => {
 		"block latest -jv --network --fields number",
 		"block latest --network -vj",
 		"block latest -vjn --fields number",
+		"block latest --network --help --json",
+		"token transfers USDT --network --type trc20 --json",
+		"contract events abc --event --json",
 		"block latest --fields --json",
 		"block latest -f -j",
 		"block latest --api-key --json",
@@ -101,6 +104,9 @@ describe("JSON CLI output", () => {
 		}
 		const valid = run(["block", "latest", "-n", "nile", "-f", "number", "-j"], 200, block);
 		const compact = run(["block", "latest", "-vjnmainnet", "-fnumber"], 200, block);
+		const dashed = run(["block", "latest", "--api-key", "-random123", "-jfnumber"], 200, block);
+		expect(dashed.status).toBe(0);
+		expect(dashed.stdout).toBe(valid.stdout);
 		expect(compact.stdout).toBe(valid.stdout);
 		expect(compact.stderr).toBe("");
 		expect(valid.status).toBe(0);
