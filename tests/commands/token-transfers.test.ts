@@ -110,7 +110,7 @@ describe("fetchTokenTransfers", () => {
 		expect(rows).toEqual([]);
 	});
 
-	it("skips entries with malformed addresses gracefully", async () => {
+	it("reports the malformed address instead of returning only the valid transfer", async () => {
 		const fixture = {
 			data: [
 				{
@@ -142,11 +142,9 @@ describe("fetchTokenTransfers", () => {
 
 		mockFetch(fixture);
 		const client = createClient({ network: "mainnet" });
-		const rows = await fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 20 });
-
-		// Only the valid row should survive
-		expect(rows.length).toBe(1);
-		expect(rows[0]?.tx_id).toBe("good_tx");
+		await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 20 })).rejects.toThrow(
+			/incomplete.*bad_addr_tx/i,
+		);
 	});
 
 	it("passes query params for time range and confirmed flag", async () => {

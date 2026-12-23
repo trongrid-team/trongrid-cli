@@ -15,16 +15,25 @@ interface RawTransferEvent {
 	block_timestamp?: number;
 	contract_address?: string;
 	event_name?: string;
-	result?: {
-		from?: string;
-		to?: string;
-		value?: string;
-	};
+	result?: Record<string, unknown>;
 	transaction_id?: string;
 }
 
 interface ContractEventsResponse {
 	data?: RawTransferEvent[];
+}
+
+function transferAddress(input: unknown): string | undefined {
+	// hexToBase58 checks length and prefix but accepts non-hex digits.
+	if (typeof input !== "string" || !/^(?:0x)?(?:41)?[0-9a-f]{40}$/i.test(input)) return;
+	return hexToBase58(input);
+}
+
+function transferValue(input: unknown): string | undefined {
+	if (typeof input === "number" && Number.isSafeInteger(input) && input >= 0) {
+		return String(input);
+	}
+	if (typeof input === "string" && /^\d+$/.test(input)) return input;
 }
 
 export async function fetchTokenTransfers(
@@ -61,29 +70,25 @@ export async function fetchTokenTransfers(
 	const symbol = tokenInfo?.symbol;
 
 	const rows: TransferRow[] = [];
-	for (const event of raw.data ?? []) {
-		const fromHex = event.result?.from;
-		const toHex = event.result?.to;
-		const value = event.result?.value ?? "0";
-
-		if (!fromHex || !toHex) continue;
-
-		let fromBase58: string;
-		let toBase58: string;
-		try {
-			fromBase58 = hexToBase58(fromHex);
-			toBase58 = hexToBase58(toHex);
-		} catch {
-			// Skip malformed addresses
+	const failures: string[] = [];
+	if (!Array.isArray(raw.data)) throw new Error("Incomplete transfer results: missing event data.");
+	for (const [index, event] of raw.data.entries()) {
+		// Transfer parameter names vary by contract. ABI positions are stable.
+		const result = event?.result;
+		const from = transferAddress(result?.from ?? result?.src ?? result?.[0]);
+		const to = transferAddress(result?.to ?? result?.dst ?? result?.[1]);
+		const value = transferValue(result?.value ?? result?.wad ?? result?.[2]);
+		if (!from || !to || value === undefined || !event?.transaction_id) {
+			failures.push(event?.transaction_id || `event #${index + 1} (missing transaction ID)`);
 			continue;
 		}
 
 		rows.push({
-			tx_id: event.transaction_id ?? "",
+			tx_id: event.transaction_id,
 			block_number: event.block_number ?? 0,
 			block_timestamp: event.block_timestamp ?? 0,
-			from: fromBase58,
-			to: toBase58,
+			from,
+			to,
 			value,
 			value_unit: "raw",
 			decimals,
@@ -93,6 +98,11 @@ export async function fetchTokenTransfers(
 		});
 	}
 
+	if (failures.length) {
+		throw new Error(
+			`Incomplete transfer results: could not decode ${failures.length} of ${raw.data.length} events. Affected transactions: ${failures.join(", ")}.`,
+		);
+	}
 	return rows;
 }
 
