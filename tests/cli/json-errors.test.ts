@@ -47,6 +47,56 @@ describe("JSON CLI output", () => {
 		});
 	}
 
+	for (const args of [
+		"account view --network --json",
+		"block latest --network --json",
+		"block latest -n -j",
+		"block latest --fields --json",
+		"block latest -f -j",
+		"block latest --api-key --json",
+		"block latest --limit -j",
+		"block latest --sort-by --json",
+		"block latest --before --json",
+		"block latest --after -j",
+		"-j block latest --network",
+		"--json block latest --fields",
+		"--json block latest --network --fields number",
+	]) {
+		it(`rejects missing option values for ${args}`, () => {
+			const error = failure(run(args.split(" ")), 2);
+			expect(error.error).toContain("argument missing");
+		});
+	}
+
+	it("does not expose credentials when a preceding option lacks a value", () => {
+		const args = ["account", "view", "--network", "--api-key", "private-fixture"];
+		const result = run([...args, "--json"]);
+		failure(result, 2);
+		expect(result.stderr).not.toContain("private-fixture");
+		const human = run(args);
+		expect(human.status).toBe(2);
+		expect(human.stderr).not.toContain("private-fixture");
+	});
+
+	it("preserves explicit values, positionals and normal global options", () => {
+		const block = { block_header: { raw_data: { number: 123, timestamp: 1700000000000 } } };
+		for (const value of ["--json", "-j"]) {
+			const literal = run(["account", "view", "--", "--network", value]);
+			expect(literal.status).toBe(2);
+			expect(literal.stderr).toContain("error: too many arguments");
+			const boundary = run(["account", "view", "--network", "--", value]);
+			expect(boundary.status).toBe(2);
+			expect(boundary.stderr).toStartWith("error: option");
+			const explicit = run(["block", "latest", `--fields=${value}`], 200, block);
+			expect(explicit.status).toBe(0);
+			expect(explicit.stderr).toContain("Tip:");
+		}
+		const valid = run(["block", "latest", "-n", "nile", "-f", "number", "-j"], 200, block);
+		expect(valid.status).toBe(0);
+		expect(JSON.parse(valid.stdout)).toEqual({ number: 123 });
+		expect(valid.stderr).toBe("");
+	});
+
 	it("preserves the address hint without a login banner", () => {
 		expect(failure(run(["--json", "account", "view", "abc"]), 2).hint).toContain("tronscan.org");
 	});

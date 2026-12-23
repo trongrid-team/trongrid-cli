@@ -141,7 +141,29 @@ program.action(() => {
 	program.outputHelp();
 });
 
-program.parseAsync().catch((err) => {
+// Commander accepts the next token as a required value even if it is --json
+// or --api-key. Catch missing values before parsing can hide the output mode
+// or turn a credential into a positional argument.
+async function parseCli(args: string[]) {
+	const end = args.indexOf("--");
+	const flags = end === -1 ? args : args.slice(0, end);
+	const json = flags.includes("--json") || flags.includes("-j");
+	const optionFor = (flag: string) =>
+		program.options.find((option) => option.long === flag || option.short === flag);
+
+	for (const [index, flag] of flags.entries()) {
+		const option = optionFor(flag);
+		if (!option?.required) continue;
+		const next = args[index + 1];
+		if (next === "--" || (next && optionFor(next.split("=", 1)[0]))) {
+			program.setOptionValue("json", json);
+			program.error(`error: option '${option.flags}' argument missing`);
+		}
+	}
+	return program.parseAsync(args, { from: "user" });
+}
+
+parseCli(process.argv.slice(2)).catch((err) => {
 	const opts = program.opts<GlobalOptions>();
 	if (err instanceof CommanderError) {
 		if (err.exitCode === 0) return;
