@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { createClient } from "../../src/api/client.js";
-import {
-	fetchTokenTransfers,
-	sortTokenTransfers,
-} from "../../src/commands/token/transfers.js";
+import { fetchTokenTransfers, sortTokenTransfers } from "../../src/commands/token/transfers.js";
 import { UsageError } from "../../src/output/format.js";
 import { detectTokenIdentifier } from "../../src/utils/token-identifier.js";
 import type { TransferRow } from "../../src/output/transfers.js";
@@ -138,6 +135,26 @@ describe("fetchTokenTransfers", () => {
 		expect(rows[0]?.value_major).toBe(result.wad);
 	});
 
+	it("rejects a mixed page with overloaded Transfer signatures", async () => {
+		const result = { 0: FROM_HEX, 1: TO_HEX, 2: "42" };
+		const normal = {
+			transaction_id: "regular",
+			event: "Transfer(address,address,uint256)",
+			result,
+		};
+		const client = createClient({ network: "mainnet" });
+		for (const extra of [
+			{ event: "Transfer(address,address,uint256,bytes)", result },
+			{ event: "Transfer(address,address,bytes32)", result },
+			{ result: { ...result, 3: "0x" } },
+		]) {
+			mockFetch({ data: [normal, { ...extra, transaction_id: "overload" }] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 2 })).rejects.toThrow(
+				/incomplete.*1 of 2.*overload/i,
+			);
+		}
+	});
+
 	it("returns empty array when no events are returned", async () => {
 		mockFetch({ data: [] });
 		const client = createClient({ network: "mainnet" });
@@ -231,9 +248,7 @@ describe("token transfers TRX guard", () => {
 		let thrown: unknown;
 		if (id.type === "trx") {
 			try {
-				throw new UsageError(
-					"Network-wide TRX transfer history is not available on TronGrid.",
-				);
+				throw new UsageError("Network-wide TRX transfer history is not available on TronGrid.");
 			} catch (e) {
 				thrown = e;
 			}

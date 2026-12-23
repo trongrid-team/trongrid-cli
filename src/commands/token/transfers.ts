@@ -15,12 +15,32 @@ interface RawTransferEvent {
 	block_timestamp?: number;
 	contract_address?: string;
 	event_name?: string;
+	event?: string;
 	result?: Record<string, unknown>;
 	transaction_id?: string;
 }
 
 interface ContractEventsResponse {
 	data?: RawTransferEvent[];
+}
+
+// TronGrid filters by name, so overloaded Transfer events can share a page.
+// The signature may contain parameter names and indexed annotations.
+function matchesTransfer(event: RawTransferEvent): boolean {
+	if (event.event_name && event.event_name !== "Transfer") return false;
+	if (Object.keys(event.result ?? {}).some((key) => /^\d+$/.test(key) && Number(key) > 2))
+		return false;
+	if (!event.event) return true;
+	const signature = /^Transfer\s*\((.*)\)$/.exec(event.event.trim());
+	if (!signature) return false;
+	const args = signature[1].split(",").map((arg) => arg.trim().split(/\s+/));
+	return (
+		args.length === 3 &&
+		args[0][0] === "address" &&
+		args[1][0] === "address" &&
+		(args[2][0] === "uint256" || args[2][0] === "uint") &&
+		!args[2].includes("indexed")
+	);
 }
 
 function transferAddress(input: unknown): string | undefined {
@@ -81,7 +101,7 @@ export async function fetchTokenTransfers(
 	const failures: string[] = [];
 	for (const [index, event] of raw.data.entries()) {
 		// Transfer parameter names vary by contract. ABI positions are stable.
-		const result = event?.result;
+		const result = event && matchesTransfer(event) ? event.result : undefined;
 		const from = transferAddress(result?.from ?? result?.src ?? result?.[0]);
 		const to = transferAddress(result?.to ?? result?.dst ?? result?.[1]);
 		// A TRC-721 Transfer uses position 2 for a token ID. Require token
