@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { ApiClient } from "../../api/client.js";
+import { type ApiClient, TrongridError } from "../../api/client.js";
 import type { GlobalOptions } from "../../index.js";
 import {
 	formatTimestamp,
@@ -40,7 +40,7 @@ export async function fetchAccountView(
 		return value;
 	});
 
-	if (raw.Error) throw new Error(`Account query failed: ${raw.Error}`);
+	if (raw.Error) throw new TrongridError("Account query failed.", 200, raw);
 	if (Object.keys(raw).length === 0)
 		throw new MissingAccountError(`No account data for ${address}.`);
 	if (typeof raw.address !== "string" || !raw.address) throw new Error("Invalid account response.");

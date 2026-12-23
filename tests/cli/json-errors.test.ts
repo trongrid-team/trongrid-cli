@@ -55,6 +55,10 @@ describe("JSON CLI output", () => {
 		"block latest --network -vj",
 		"block latest -vjn --fields number",
 		"block latest --network --help --json",
+		"block latest --network -fnumber --json",
+		"account view -jz --fields",
+		"block latest --network --typo --json",
+		"block latest --fields --typo -j",
 		"token transfers USDT --network --type trc20 --json",
 		"contract events abc --event --json",
 		"block latest --fields --json",
@@ -73,6 +77,13 @@ describe("JSON CLI output", () => {
 			expect(error.error).toContain("argument missing");
 		});
 	}
+
+	it("never falls back to the mainnet for an invalid network", () => {
+		for (const flag of ["--network=--typo", "--network=invalid", "-ninvalid"]) {
+			const result = run(["block", "latest", flag, "-j"]);
+			expect(failure(result, 2).error).toContain("network");
+		}
+	});
 
 	it("does not expose credentials when a preceding option lacks a value", () => {
 		for (const flag of ["-jn", "-vjf", "-jl"]) {
@@ -104,9 +115,11 @@ describe("JSON CLI output", () => {
 		}
 		const valid = run(["block", "latest", "-n", "nile", "-f", "number", "-j"], 200, block);
 		const compact = run(["block", "latest", "-vjnmainnet", "-fnumber"], 200, block);
-		const dashed = run(["block", "latest", "--api-key", "-random123", "-jfnumber"], 200, block);
-		expect(dashed.status).toBe(0);
-		expect(dashed.stdout).toBe(valid.stdout);
+		for (const key of ["-random123", "-foo123", "-nkey", "-longkey", "-jftest"]) {
+			const dashed = run(["block", "latest", "--api-key", key, "-jfnumber"], 200, block);
+			expect(dashed.status).toBe(0);
+			expect(dashed.stdout).toBe(valid.stdout);
+		}
 		expect(compact.stdout).toBe(valid.stdout);
 		expect(compact.stderr).toBe("");
 		expect(valid.status).toBe(0);
@@ -153,6 +166,36 @@ describe("JSON CLI output", () => {
 		const detail = "x".repeat(100000);
 		const result = run(["block", "latest", "--json", "--verbose"], 429, { detail });
 		expect(failure(result, 1).upstream.detail.length).toBe(detail.length);
+	});
+
+	it("exits after flushing an error even if a concurrent request stalls", () => {
+		const mock = `globalThis.fetch = async url => {
+			if (url.endsWith("/gettransactionbyid")) return Response.json({}, { status: 429 });
+			return new Promise(resolve => setTimeout(resolve, 30000));
+		};`;
+		const result = spawnSync(
+			"node",
+			[
+				"--import",
+				`data:text/javascript,${encodeURIComponent(mock)}`,
+				"dist/index.js",
+				"tx",
+				"view",
+				"a".repeat(64),
+				"--json",
+			],
+			{ encoding: "utf8", timeout: 3000, env: { PATH: process.env.PATH, HOME: home } },
+		);
+		expect(failure(result, 1).error).toContain("429");
+	});
+
+	it("keeps account diagnostics behind --verbose on HTTP 200 errors", () => {
+		const args = ["account", "view", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "-j"];
+		const body = { Error: "test diagnostic" };
+		const response = run(args, 200, body);
+		failure(response, 1);
+		expect(response.stderr).not.toContain(body.Error);
+		expect(failure(run([...args, "-v"], 200, body), 1).upstream).toEqual(body);
 	});
 
 	it("formats errors from configuration and authentication actions", () => {

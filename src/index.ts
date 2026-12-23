@@ -2,6 +2,7 @@
 
 import { Command, CommanderError, Option } from "commander";
 import { type ApiClient, createClient } from "./api/client.js";
+import { NETWORK_URLS } from "./api/types.js";
 import { resolveApiKey } from "./auth/store.js";
 import { muted } from "./output/colors.js";
 import { reportErrorAndExit, UsageError } from "./output/format.js";
@@ -123,6 +124,11 @@ registerConfigCommands(program);
 program.hook("preAction", (thisCommand) => {
 	const rootOpts = program.opts<GlobalOptions>();
 	applyNoColorFromOptions(rootOpts);
+	if (!Object.hasOwn(NETWORK_URLS, rootOpts.network)) {
+		throw new UsageError(
+			`Invalid --network. Choose one of: ${Object.keys(NETWORK_URLS).join(", ")}.`,
+		);
+	}
 	if (rootOpts.json) return;
 	const name = thisCommand.parent?.name() ?? thisCommand.name();
 	if (name === "auth" || name === "config") return;
@@ -153,57 +159,79 @@ async function parseCli(args: string[]) {
 	];
 	const optionFor = (flag: string) =>
 		options.find((option) => option.long === flag || option.short === flag);
-	// Expand short clusters like Commander. A value-taking option owns the
-	// remainder of its token, so the j in "-fjson" is not a JSON flag.
-	const flags = (end === -1 ? args : args.slice(0, end)).flatMap((arg) => {
-		if (!/^-[^-].+/.test(arg)) return [arg];
-		const parts: string[] = [];
+	// Keep argv boundaries. In a short cluster a value-taking option owns
+	// the rest of the token, so the j in "-fjson" is not a JSON flag.
+	const tokens = (end === -1 ? args : args.slice(0, end)).map((arg) => {
+		if (arg.startsWith("--")) {
+			const option = optionFor(arg.split("=", 1)[0]);
+			return {
+				flag: !!option,
+				json: arg === "--json",
+				needs: option?.required && !arg.includes("=") ? option : undefined,
+			};
+		}
+		if (!arg.startsWith("-") || arg === "-") return { flag: false, json: false };
+		let json = false;
 		for (let i = 1; i < arg.length; i++) {
 			const flag = `-${arg[i]}`;
 			const option = optionFor(flag);
-			if (!option) return [arg];
+			if (!option) return { flag: false, json };
+			if (flag === "-j") json = true;
 			if (option.required) {
-				parts.push(`-${arg.slice(i)}`);
-				break;
+				const attached = i < arg.length - 1;
+				return { flag: true, json, attached, needs: attached ? undefined : option };
 			}
-			parts.push(flag);
 		}
-		return parts;
+		return { flag: true, json };
 	});
-	const json = flags.includes("--json") || flags.includes("-j");
-
-	for (const [index, flag] of flags.entries()) {
-		const option = optionFor(flag);
-		if (!option?.required) continue;
-		const next = flags[index + 1];
-		if (next === undefined || optionFor(next.split("=", 1)[0])) {
-			program.setOptionValue("json", json);
-			program.error(`error: option '${option.flags}' argument missing`);
-		}
+	let json = false;
+	let missing: Option | undefined;
+	for (let index = 0; index < tokens.length; index++) {
+		const token = tokens[index];
+		json ||= token.json;
+		if (!token.needs) continue;
+		const next = tokens[index + 1];
+		// A key such as "-foo123" is opaque, even though -f accepts an
+		// attached value. Standalone flags still signal a missing key.
+		const isKey = token.needs.long === "--api-key";
+		const looksLikeFlag = /^-(?:-|[a-z])/i.test(args[index + 1] ?? "");
+		if (next && (isKey ? !next.flag || next.attached : !looksLikeFlag)) index++;
+		else missing ??= token.needs;
+	}
+	if (missing) {
+		program.setOptionValue("json", json);
+		program.error(`error: option '${missing.flags}' argument missing`);
 	}
 	return program.parseAsync(args, { from: "user" });
 }
 
-parseCli(process.argv.slice(2)).catch((err) => {
-	const opts = program.opts<GlobalOptions>();
-	if (err instanceof CommanderError) {
-		if (err.exitCode === 0) return;
-		if (!opts.json) {
-			// Commander already wrote the human diagnostic.
-			process.exitCode = 2;
+parseCli(process.argv.slice(2))
+	.catch((err) => {
+		const opts = program.opts<GlobalOptions>();
+		if (err instanceof CommanderError) {
+			if (err.exitCode === 0) return;
+			if (!opts.json) {
+				// Commander already wrote the human diagnostic.
+				process.exitCode = 2;
+				return;
+			}
+			const [message, ...suggestions] = err.message.split("\n");
+			const error =
+				err.code === "commander.help"
+					? "Missing or unknown subcommand."
+					: message.replace(/^error: /, "");
+			reportErrorAndExit(new UsageError(error), {
+				json: true,
+				hint:
+					suggestions.join("\n").trim() || "Run with --help to see available commands and options.",
+			});
 			return;
 		}
-		const [message, ...suggestions] = err.message.split("\n");
-		const error =
-			err.code === "commander.help"
-				? "Missing or unknown subcommand."
-				: message.replace(/^error: /, "");
-		reportErrorAndExit(new UsageError(error), {
-			json: true,
-			hint:
-				suggestions.join("\n").trim() || "Run with --help to see available commands and options.",
-		});
-		return;
-	}
-	reportErrorAndExit(err, opts);
-});
+		reportErrorAndExit(err, opts);
+	})
+	.finally(() => {
+		// Flush even large JSON diagnostics, then stop without waiting for a
+		// sibling network request that may still be pending after Promise.all.
+		const code = process.exitCode;
+		if (code) process.stderr.write("", () => process.exit(code));
+	});
