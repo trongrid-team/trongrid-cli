@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { createClient } from "../../src/api/client.js";
-import {
-	fetchTokenTransfers,
-	sortTokenTransfers,
-} from "../../src/commands/token/transfers.js";
+import { fetchTokenTransfers, sortTokenTransfers } from "../../src/commands/token/transfers.js";
 import { UsageError } from "../../src/output/format.js";
 import { detectTokenIdentifier } from "../../src/utils/token-identifier.js";
 import type { TransferRow } from "../../src/output/transfers.js";
@@ -103,6 +100,61 @@ describe("fetchTokenTransfers", () => {
 		expect(row?.value_unit).toBe("raw");
 	});
 
+	it("does not decode an NFT identifier as an amount", async () => {
+		const args = { 0: FROM_HEX, 1: TO_HEX, 2: "123" };
+		const client = createClient({ network: "mainnet" });
+		for (const type of ["trc721", "TRC-1155"]) {
+			mockFetch(
+				{ data: [{ transaction_id: "nft", result: args }] },
+				{ data: [{ contract_address: CONTRACT_ADDRESS, type }] },
+			);
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				UsageError,
+			);
+		}
+		for (const result of [args, { ...args, tokenId: "123" }]) {
+			mockFetch({ data: [{ transaction_id: "nft", result }] }, { data: [] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				/incomplete.*nft/i,
+			);
+		}
+	});
+
+	it("never assumes missing transfer decimals mean zero", async () => {
+		const result = { src: FROM_HEX, dst: TO_HEX, wad: "1000000000000000000" };
+		const page = { data: [{ result, transaction_id: "scale" }] };
+		const client = createClient({ network: "mainnet" });
+		for (const decimals of [undefined, null, "invalid", "6abc", -1, 256]) {
+			mockFetch(page, { data: [{ contract_address: CONTRACT_ADDRESS, decimals }] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				/incomplete.*scale/i,
+			);
+		}
+		mockFetch(page, { data: [{ contract_address: CONTRACT_ADDRESS, decimals: "0" }] });
+		const rows = await fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 });
+		expect(rows[0]?.value_major).toBe(result.wad);
+	});
+
+	it("rejects a mixed page with overloaded Transfer signatures", async () => {
+		const result = { 0: FROM_HEX, 1: TO_HEX, 2: "42" };
+		const normal = {
+			transaction_id: "regular",
+			event: "Transfer(address,address,uint256)",
+			result,
+		};
+		const client = createClient({ network: "mainnet" });
+		for (const extra of [
+			{ event: "Transfer(address,address,uint256,bytes)", result },
+			{ event: "Transfer(address,address,bytes32)", result },
+			{ result: { ...result, 3: "0x" } },
+		]) {
+			mockFetch({ data: [normal, { ...extra, transaction_id: "overload" }] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 2 })).rejects.toThrow(
+				/incomplete.*1 of 2.*overload/i,
+			);
+		}
+	});
+
 	it("returns empty array when no events are returned", async () => {
 		mockFetch({ data: [] });
 		const client = createClient({ network: "mainnet" });
@@ -110,7 +162,7 @@ describe("fetchTokenTransfers", () => {
 		expect(rows).toEqual([]);
 	});
 
-	it("skips entries with malformed addresses gracefully", async () => {
+	it("reports the malformed address instead of returning only the valid transfer", async () => {
 		const fixture = {
 			data: [
 				{
@@ -142,11 +194,9 @@ describe("fetchTokenTransfers", () => {
 
 		mockFetch(fixture);
 		const client = createClient({ network: "mainnet" });
-		const rows = await fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 20 });
-
-		// Only the valid row should survive
-		expect(rows.length).toBe(1);
-		expect(rows[0]?.tx_id).toBe("good_tx");
+		await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 20 })).rejects.toThrow(
+			/incomplete.*bad_addr_tx/i,
+		);
 	});
 
 	it("passes query params for time range and confirmed flag", async () => {
@@ -198,9 +248,7 @@ describe("token transfers TRX guard", () => {
 		let thrown: unknown;
 		if (id.type === "trx") {
 			try {
-				throw new UsageError(
-					"Network-wide TRX transfer history is not available on TronGrid.",
-				);
+				throw new UsageError("Network-wide TRX transfer history is not available on TronGrid.");
 			} catch (e) {
 				thrown = e;
 			}

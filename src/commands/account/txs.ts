@@ -233,23 +233,21 @@ export function renderTxs(items: AccountTxRow[], subjectAddress?: string): void 
 	const amountIdx = header.indexOf("Amount");
 	if (amountIdx >= 0) {
 		const numWidth = Math.max(...amountNums.map((s) => s.length));
-		for (let i = 1; i < allRows.length; i++) {
-			const row = allRows[i]!;
+		for (const row of cells) {
 			row[amountIdx] = `${alignNumber(row[amountIdx] ?? "", numWidth)} TRX`;
 		}
 		// Pad header to match total width (numWidth + 4 for " TRX")
-		allRows[0]![amountIdx] = alignNumber(allRows[0]![amountIdx] ?? "", numWidth + 4);
+		header[amountIdx] = alignNumber(header[amountIdx] ?? "", numWidth + 4);
 	}
 
 	// Right-align Fee numbers, then append " TRX" unit (data rows only)
 	const feeIdx = header.indexOf("Fee");
 	if (feeIdx >= 0) {
 		const numWidth = Math.max(...feeNums.map((s) => s.length));
-		for (let i = 1; i < allRows.length; i++) {
-			const row = allRows[i]!;
+		for (const row of cells) {
 			row[feeIdx] = `${alignNumber(row[feeIdx] ?? "", numWidth)} TRX`;
 		}
-		allRows[0]![feeIdx] = alignNumber(allRows[0]![feeIdx] ?? "", numWidth + 4);
+		header[feeIdx] = alignNumber(header[feeIdx] ?? "", numWidth + 4);
 	}
 
 	const widths = computeColumnWidths(allRows);

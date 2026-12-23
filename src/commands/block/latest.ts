@@ -11,7 +11,7 @@ interface BlockData {
 	tx_count: number;
 }
 
-export async function fetchLatestBlock(client: ApiClient): Promise<BlockData> {
+export async function fetchLatestBlock(client: ApiClient, confirmed = false): Promise<BlockData> {
 	const raw = await client.post<{
 		blockID: string;
 		block_header: {
@@ -22,7 +22,7 @@ export async function fetchLatestBlock(client: ApiClient): Promise<BlockData> {
 			};
 		};
 		transactions?: unknown[];
-	}>("/wallet/getnowblock");
+	}>(confirmed ? "/walletsolidity/getnowblock" : "/wallet/getnowblock");
 
 	return {
 		block_id: raw.blockID,
@@ -38,13 +38,14 @@ export function registerBlockCommands(parent: Command): Command {
 
 	block
 		.command("latest")
-		.description("Get the latest block (chain head) (typical first step)")
+		.description("Get the chain head or latest confirmed block (typical first step)")
 		.helpGroup("Read commands:")
 		.addHelpText(
 			"after",
 			`
 Examples:
   $ trongrid block latest
+  $ trongrid block latest --confirmed
   $ trongrid block latest --json
   $ trongrid block latest --fields number,block_id
 `,
@@ -56,7 +57,7 @@ Examples:
 			const opts = parent.opts<GlobalOptions>();
 			try {
 				const client = getClient(opts);
-				const data = await fetchLatestBlock(client);
+				const data = await fetchLatestBlock(client, opts.confirmed);
 
 				printResult(
 					data,

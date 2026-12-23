@@ -49,6 +49,7 @@ Examples:
 				validateConfigKey(key);
 				validateConfigValue(key, value);
 			} catch (err) {
+				if (parent.opts().json) throw err;
 				console.error(err instanceof Error ? err.message : String(err));
 				process.exit(1);
 			}

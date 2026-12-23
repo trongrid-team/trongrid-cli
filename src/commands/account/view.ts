@@ -1,18 +1,20 @@
 import type { Command } from "commander";
-import type { ApiClient } from "../../api/client.js";
+import { type ApiClient, TrongridError } from "../../api/client.js";
 import type { GlobalOptions } from "../../index.js";
 import {
 	formatTimestamp,
 	type HumanPair,
 	printResult,
 	reportErrorAndExit,
-	sunToTrx,
 } from "../../output/format.js";
 import { addressErrorHint, resolveAddress } from "../../utils/resolve-address.js";
+import { formatMajor } from "../../utils/tokens.js";
+
+class MissingAccountError extends Error {}
 
 export interface AccountViewData {
 	address: string;
-	balance: number;
+	balance: number | string;
 	balance_unit: "sun";
 	decimals: 6;
 	balance_trx: string;
@@ -25,21 +27,40 @@ export async function fetchAccountView(
 	address: string,
 ): Promise<AccountViewData> {
 	const raw = await client.post<{
-		address: string;
-		balance?: number;
+		address?: string;
+		balance?: number | string;
 		create_time?: number;
 		type?: string;
-		account_resource?: Record<string, unknown>;
-	}>("/wallet/getaccount", { address, visible: true });
+		Error?: string;
+	}>("/wallet/getaccount", { address, visible: true }, (key, value, context) => {
+		// Node 22+ exposes the original numeric token before rounding affects the balance.
+		if (key === "balance" && typeof value === "number" && !Number.isSafeInteger(value)) {
+			return context?.source ?? value;
+		}
+		return value;
+	});
 
-	const balance = raw.balance ?? 0;
+	if (raw.Error) throw new TrongridError("Account query failed.", 200, raw);
+	if (Object.keys(raw).length === 0)
+		throw new MissingAccountError(`No account data for ${address}.`);
+	if (typeof raw.address !== "string" || !raw.address) throw new Error("Invalid account response.");
+
+	const { balance: sun = 0 } = raw;
+	if (typeof sun === "number" && (!Number.isSafeInteger(sun) || sun < 0)) {
+		throw new Error("Invalid account balance.");
+	}
+	if (typeof sun !== "number" && (typeof sun !== "string" || !/^\d+$/.test(sun))) {
+		throw new Error("Invalid account balance.");
+	}
+	const amount = BigInt(sun);
+	const balance = amount > Number.MAX_SAFE_INTEGER ? amount.toString() : Number(amount);
 
 	return {
-		address: raw.address ?? address,
-		balance: balance,
+		address: raw.address,
+		balance,
 		balance_unit: "sun",
 		decimals: 6,
-		balance_trx: sunToTrx(balance),
+		balance_trx: formatMajor(String(balance), 6).replace(/\.0$/, ""),
 		is_contract: raw.type === "Contract",
 		create_time: raw.create_time ?? 0,
 	};
@@ -96,7 +117,10 @@ Examples:
 				reportErrorAndExit(err, {
 					json: opts.json,
 					verbose: opts.verbose,
-					hint: addressErrorHint(err),
+					hint:
+						err instanceof MissingAccountError
+							? "Check --network and verify that the account is activated on that network."
+							: addressErrorHint(err),
 				});
 			}
 		});

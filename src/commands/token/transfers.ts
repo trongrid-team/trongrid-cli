@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { ApiClient } from "../../api/client.js";
-import { fetchBatchTrc20Info } from "../../api/token-info.js";
+import { fetchTransferMetadata } from "../../api/token-info.js";
 import type { GlobalOptions } from "../../index.js";
 import { printListResult, reportErrorAndExit, UsageError } from "../../output/format.js";
 import { renderTransferList, type TransferRow } from "../../output/transfers.js";
@@ -15,16 +15,45 @@ interface RawTransferEvent {
 	block_timestamp?: number;
 	contract_address?: string;
 	event_name?: string;
-	result?: {
-		from?: string;
-		to?: string;
-		value?: string;
-	};
+	event?: string;
+	result?: Record<string, unknown>;
 	transaction_id?: string;
 }
 
 interface ContractEventsResponse {
 	data?: RawTransferEvent[];
+}
+
+// TronGrid filters by name, so overloaded Transfer events can share a page.
+// The signature may contain parameter names and indexed annotations.
+function matchesTransfer(event: RawTransferEvent): boolean {
+	if (event.event_name && event.event_name !== "Transfer") return false;
+	if (Object.keys(event.result ?? {}).some((key) => /^\d+$/.test(key) && Number(key) > 2))
+		return false;
+	if (!event.event) return true;
+	const signature = /^Transfer\s*\((.*)\)$/.exec(event.event.trim());
+	if (!signature) return false;
+	const args = signature[1].split(",").map((arg) => arg.trim().split(/\s+/));
+	return (
+		args.length === 3 &&
+		args[0][0] === "address" &&
+		args[1][0] === "address" &&
+		(args[2][0] === "uint256" || args[2][0] === "uint") &&
+		!args[2].includes("indexed")
+	);
+}
+
+function transferAddress(input: unknown): string | undefined {
+	// hexToBase58 checks length and prefix but accepts non-hex digits.
+	if (typeof input !== "string" || !/^(?:0x)?(?:41)?[0-9a-f]{40}$/i.test(input)) return;
+	return hexToBase58(input);
+}
+
+function transferValue(input: unknown): string | undefined {
+	if (typeof input === "number" && Number.isSafeInteger(input) && input >= 0) {
+		return String(input);
+	}
+	if (typeof input === "string" && /^\d+$/.test(input)) return input;
 }
 
 export async function fetchTokenTransfers(
@@ -54,36 +83,46 @@ export async function fetchTokenTransfers(
 	const path = `/v1/contracts/${contractAddress}/events?${params.toString()}`;
 	const raw = await client.get<ContractEventsResponse>(path);
 
-	// Fetch token metadata for decimals + symbol
-	const infoMap = await fetchBatchTrc20Info(client, [contractAddress]);
-	const tokenInfo = infoMap.get(contractAddress);
-	const decimals = tokenInfo?.decimals ?? 0;
-	const symbol = tokenInfo?.symbol;
+	if (!Array.isArray(raw.data)) throw new Error("Incomplete transfer results: missing event data.");
+	if (raw.data.length === 0) return [];
+	const { type, decimals, symbol } = await fetchTransferMetadata(client, contractAddress);
+	const standard = type?.toLowerCase().replace("-", "");
+	if (standard === "trc721" || standard === "trc1155") {
+		throw new UsageError(`${standard.toUpperCase()} is not supported by token transfers.`);
+	}
+	if (decimals === undefined) {
+		const ids = raw.data.map((event, i) => event?.transaction_id || `event #${i + 1}`);
+		throw new Error(
+			`Incomplete transfer results: token decimals unavailable. Affected transactions: ${ids.join(", ")}.`,
+		);
+	}
 
 	const rows: TransferRow[] = [];
-	for (const event of raw.data ?? []) {
-		const fromHex = event.result?.from;
-		const toHex = event.result?.to;
-		const value = event.result?.value ?? "0";
-
-		if (!fromHex || !toHex) continue;
-
-		let fromBase58: string;
-		let toBase58: string;
-		try {
-			fromBase58 = hexToBase58(fromHex);
-			toBase58 = hexToBase58(toHex);
-		} catch {
-			// Skip malformed addresses
+	const failures: string[] = [];
+	for (const [index, event] of raw.data.entries()) {
+		// Transfer parameter names vary by contract. ABI positions are stable.
+		const result = event && matchesTransfer(event) ? event.result : undefined;
+		const from = transferAddress(result?.from ?? result?.src ?? result?.[0]);
+		const to = transferAddress(result?.to ?? result?.dst ?? result?.[1]);
+		// A TRC-721 Transfer uses position 2 for a token ID. Require token
+		// metadata for positional amounts and refuse explicit NFT identifiers.
+		const hasTokenId = result && Object.keys(result).some((key) => /^_?token_?id$/i.test(key));
+		const value = hasTokenId
+			? undefined
+			: transferValue(
+					result?.value ?? result?.wad ?? (standard === "trc20" ? result?.[2] : undefined),
+				);
+		if (!from || !to || value === undefined || !event?.transaction_id) {
+			failures.push(event?.transaction_id || `event #${index + 1} (missing transaction ID)`);
 			continue;
 		}
 
 		rows.push({
-			tx_id: event.transaction_id ?? "",
+			tx_id: event.transaction_id,
 			block_number: event.block_number ?? 0,
 			block_timestamp: event.block_timestamp ?? 0,
-			from: fromBase58,
-			to: toBase58,
+			from,
+			to,
 			value,
 			value_unit: "raw",
 			decimals,
@@ -93,6 +132,11 @@ export async function fetchTokenTransfers(
 		});
 	}
 
+	if (failures.length) {
+		throw new Error(
+			`Incomplete transfer results: could not decode ${failures.length} of ${raw.data.length} events. Affected transactions: ${failures.join(", ")}.`,
+		);
+	}
 	return rows;
 }
 

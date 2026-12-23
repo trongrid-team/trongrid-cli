@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { removeApiKey, resolveApiKey, saveApiKey } from "../../auth/store.js";
 import { fail, muted, pass, warn } from "../../output/colors.js";
+import { UsageError } from "../../output/format.js";
 
 export function registerAuthCommands(parent: Command): void {
 	const auth = parent
@@ -23,15 +24,22 @@ Examples:
 `,
 		)
 		.action(async () => {
+			const json = parent.opts().json;
+			if (json && process.stdin.isTTY) {
+				throw new UsageError("Run interactive login without --json.");
+			}
 			const rl = createInterface({
 				input: process.stdin,
-				output: process.stdout,
+				output: json ? undefined : process.stdout,
 			});
 			try {
-				console.log(muted("Get your API key from https://www.trongrid.io/dashboard"));
-				const key = await rl.question("API Key: ");
+				if (!json) console.log(muted("Get your API key from https://www.trongrid.io/dashboard"));
+				const key = json
+					? ((await rl[Symbol.asyncIterator]().next()).value ?? "")
+					: await rl.question("API Key: ");
 
 				if (!key.trim()) {
+					if (json) throw new Error("API key cannot be empty.");
 					console.error(fail("Error: API key cannot be empty."));
 					process.exit(1);
 				}

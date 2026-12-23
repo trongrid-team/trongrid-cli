@@ -38,6 +38,24 @@ function parseEntry(entry: Trc20ApiEntry): Trc20Info {
 	};
 }
 
+async function fetchEntries(client: ApiClient, addresses: string[]) {
+	return client.get<Trc20InfoResponse>(`/v1/trc20/info?contract_list=${addresses.join(",")}`);
+}
+
+// The batch display defaults cannot distinguish an unknown scale from zero.
+// Keep both scale and standard optional when interpreting Transfer events.
+export async function fetchTransferMetadata(client: ApiClient, address: string) {
+	const { data } = await fetchEntries(client, [address]);
+	const entry = data?.find((item) => item.contract_address === address);
+	const raw = entry?.decimals;
+	const scale = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
+	const decimals =
+		typeof scale === "number" && Number.isInteger(scale) && scale >= 0 && scale <= 255
+			? scale
+			: undefined;
+	return { decimals, type: entry?.type, symbol: entry?.symbol };
+}
+
 export async function fetchBatchTrc20Info(
 	client: ApiClient,
 	addresses: string[],
@@ -52,12 +70,7 @@ export async function fetchBatchTrc20Info(
 		chunks.push(addresses.slice(i, i + CHUNK_SIZE));
 	}
 
-	const results = await Promise.all(
-		chunks.map((chunk) => {
-			const contractList = chunk.join(",");
-			return client.get<Trc20InfoResponse>(`/v1/trc20/info?contract_list=${contractList}`);
-		}),
-	);
+	const results = await Promise.all(chunks.map((chunk) => fetchEntries(client, chunk)));
 
 	const map = new Map<string, Trc20Info>();
 	for (const res of results) {
