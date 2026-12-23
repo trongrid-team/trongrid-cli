@@ -14,7 +14,7 @@ function replay(...results: unknown[]) {
 		async get<T>(path: string) {
 			const data = path.includes("/events")
 				? events
-				: [{ contract_address: contract, symbol: "JST", decimals: 18 }];
+				: [{ contract_address: contract, symbol: "JST", decimals: 18, type: "trc20" }];
 			return { data } as T;
 		},
 		async post() {

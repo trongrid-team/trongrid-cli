@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { ApiClient } from "../../api/client.js";
-import { fetchBatchTrc20Info } from "../../api/token-info.js";
+import { fetchTransferMetadata } from "../../api/token-info.js";
 import type { GlobalOptions } from "../../index.js";
 import { printListResult, reportErrorAndExit, UsageError } from "../../output/format.js";
 import { renderTransferList, type TransferRow } from "../../output/transfers.js";
@@ -63,19 +63,22 @@ export async function fetchTokenTransfers(
 	const path = `/v1/contracts/${contractAddress}/events?${params.toString()}`;
 	const raw = await client.get<ContractEventsResponse>(path);
 
-	// Fetch token metadata for decimals + symbol
-	const infoMap = await fetchBatchTrc20Info(client, [contractAddress]);
-	const tokenInfo = infoMap.get(contractAddress);
-	const standard = tokenInfo?.type.toLowerCase().replace("-", "");
+	if (!Array.isArray(raw.data)) throw new Error("Incomplete transfer results: missing event data.");
+	if (raw.data.length === 0) return [];
+	const { type, decimals, symbol } = await fetchTransferMetadata(client, contractAddress);
+	const standard = type?.toLowerCase().replace("-", "");
 	if (standard === "trc721" || standard === "trc1155") {
 		throw new UsageError(`${standard.toUpperCase()} is not supported by token transfers.`);
 	}
-	const decimals = tokenInfo?.decimals ?? 0;
-	const symbol = tokenInfo?.symbol;
+	if (decimals === undefined) {
+		const ids = raw.data.map((event, i) => event?.transaction_id || `event #${i + 1}`);
+		throw new Error(
+			`Incomplete transfer results: token decimals unavailable. Affected transactions: ${ids.join(", ")}.`,
+		);
+	}
 
 	const rows: TransferRow[] = [];
 	const failures: string[] = [];
-	if (!Array.isArray(raw.data)) throw new Error("Incomplete transfer results: missing event data.");
 	for (const [index, event] of raw.data.entries()) {
 		// Transfer parameter names vary by contract. ABI positions are stable.
 		const result = event?.result;

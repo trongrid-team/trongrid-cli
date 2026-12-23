@@ -123,6 +123,21 @@ describe("fetchTokenTransfers", () => {
 		}
 	});
 
+	it("never assumes missing transfer decimals mean zero", async () => {
+		const result = { src: FROM_HEX, dst: TO_HEX, wad: "1000000000000000000" };
+		const page = { data: [{ result, transaction_id: "scale" }] };
+		const client = createClient({ network: "mainnet" });
+		for (const decimals of [undefined, null, "invalid", "6abc", -1, 256]) {
+			mockFetch(page, { data: [{ contract_address: CONTRACT_ADDRESS, decimals }] });
+			await expect(fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 })).rejects.toThrow(
+				/incomplete.*scale/i,
+			);
+		}
+		mockFetch(page, { data: [{ contract_address: CONTRACT_ADDRESS, decimals: "0" }] });
+		const rows = await fetchTokenTransfers(client, CONTRACT_ADDRESS, { limit: 1 });
+		expect(rows[0]?.value_major).toBe(result.wad);
+	});
+
 	it("returns empty array when no events are returned", async () => {
 		mockFetch({ data: [] });
 		const client = createClient({ network: "mainnet" });
