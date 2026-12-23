@@ -10,7 +10,7 @@ One-page spec for AI agents on how to invoke and contribute to `trongrid-cli`. I
 trongrid <command> --json
 ```
 
-Every command that produces data accepts `--json`. Output is a single JSON document (not NDJSON), written to stdout. Commands that only perform side effects (`auth login`, `config set`) print plain confirmation strings — there is no `--json` for those.
+For blockchain queries, put `--json` (or `-j`) before or after the command. Success writes one JSON document to stdout and leaves stderr empty. An empty list is a successful result (`[]`). Help, version, authentication and configuration commands use human-readable output on success. Run interactive `auth login` without `--json`.
 
 Human-mode output (the default without `--json`) is **not a stable contract**. It includes ANSI codes and padding that changes between versions. Do not parse it.
 
@@ -21,21 +21,20 @@ Inspect the exit code before reading stdout:
 | Code | Meaning | Agent action |
 |---|---|---|
 | `0` | Success | Parse stdout as expected |
-| `1` | General / unexpected error | Surface to caller |
+| `1` | General error, including HTTP 429 | Back off for rate limits. Surface other errors |
 | `2` | Usage error (bad flag, unknown command, missing argument) | **Your bug** — do not retry, fix the invocation |
-| `3` | Network or auth failure | Retry once with backoff, then surface |
+| `3` | Network or auth failure (HTTP 401/403) | Check credentials for auth failures. Retry transient network errors once |
 
 Usage errors (exit `2`) mean the invocation itself is malformed. Retrying an unknown-flag error will never succeed. Network errors (exit `3`) may be transient — a single retry after 2–5 seconds is reasonable.
 
 ## 3. Error shape in `--json` mode
 
-When a command fails, stderr carries a JSON error object:
+On a nonzero exit, stdout is empty. Parse the entire stderr stream once as a single JSON object. There is no login banner or separate hint line. For example, `trongrid account view --unknown --json` exits with code `2` and writes
 
 ```json
 {
-  "error": "Cannot reach TronGrid API at https://api.trongrid.io. Check your internet connection or try a different --network. Run with --verbose for details.",
-  "hint": "Check your internet connection or try a different --network. Run with --verbose for details.",
-  "upstream": { "code": "ECONNREFUSED" }
+  "error": "unknown option '--unknown'",
+  "hint": "Run with --help to see available commands and options."
 }
 ```
 
