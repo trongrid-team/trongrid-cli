@@ -59,8 +59,10 @@ All amount / balance / quantity fields follow the contract in [`docs/designs/uni
 }
 ```
 
-- `balance` — raw sun, JSON number.
+- `balance` — raw sun. `account view` returns a JSON number up to and including `Number.MAX_SAFE_INTEGER` and an exact decimal string above that limit.
 - `balance_trx` — formatted string, **use this for display**.
+
+If the API returns an existing account without a `balance` field, `account view` reports zero TRX. If the API returns `{}`, the command exits with code `1` and reports no balance. Check the selected network and the account's activation status.
 
 **Scenario S2 — Scalable tokens (TRC-20 and TRC-10, variable decimals):**
 
