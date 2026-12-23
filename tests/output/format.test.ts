@@ -446,6 +446,7 @@ describe("printError hint option", () => {
 		printError("Something broke", {
 			json: true,
 			hint: "try running foo",
+			verbose: true,
 			upstream: { code: 42 },
 		});
 		expect(captured).toHaveLength(1);
@@ -465,16 +466,9 @@ describe("printError hint option", () => {
 
 describe("reportErrorAndExit", () => {
 	const originalError = console.error;
-	const originalExit = process.exit;
+	const originalExitCode = process.exitCode ?? 0;
 	const originalNoColor = process.env.NO_COLOR;
 	let captured: string[];
-
-	// Since process.exit is typed `never`, we throw a sentinel that tests can catch.
-	class ExitCalled extends Error {
-		constructor(public code: number) {
-			super(`EXIT:${code}`);
-		}
-	}
 
 	beforeEach(() => {
 		process.env.NO_COLOR = "1";
@@ -482,14 +476,11 @@ describe("reportErrorAndExit", () => {
 		console.error = (msg?: unknown) => {
 			captured.push(typeof msg === "string" ? msg : String(msg));
 		};
-		process.exit = ((code?: number) => {
-			throw new ExitCalled(code ?? 0);
-		}) as typeof process.exit;
 	});
 
 	afterEach(() => {
 		console.error = originalError;
-		process.exit = originalExit;
+		process.exitCode = originalExitCode;
 		if (originalNoColor !== undefined) {
 			process.env.NO_COLOR = originalNoColor;
 		} else {
@@ -501,7 +492,8 @@ describe("reportErrorAndExit", () => {
 		const networkErr = new TrongridError("Cannot reach TronGrid API at X", 0, {
 			cause: "fetch failed",
 		});
-		expect(() => reportErrorAndExit(networkErr, {})).toThrow("EXIT:3");
+		reportErrorAndExit(networkErr, {});
+		expect(process.exitCode).toBe(3);
 		// Auto-default hint fired for network error
 		const hintLine = captured.find((l) => l.includes("Hint:"));
 		expect(hintLine).toContain("internet connection");
@@ -509,24 +501,26 @@ describe("reportErrorAndExit", () => {
 
 	it("exits 3 for 401 TrongridError with auth-specific default hint", () => {
 		const authErr = new TrongridError("Unauthorized", 401);
-		expect(() => reportErrorAndExit(authErr, {})).toThrow("EXIT:3");
+		reportErrorAndExit(authErr, {});
+		expect(process.exitCode).toBe(3);
 		const hintLine = captured.find((l) => l.includes("Hint:"));
 		expect(hintLine).toContain("auth login");
 	});
 
 	it("exits 1 for general Error", () => {
-		expect(() => reportErrorAndExit(new Error("Something went wrong"), {})).toThrow("EXIT:1");
+		reportErrorAndExit(new Error("Something went wrong"), {});
+		expect(process.exitCode).toBe(1);
 	});
 
 	it("exits 2 for UsageError (bad flag value)", () => {
-		expect(() => reportErrorAndExit(new UsageError("Unknown sort field"), {})).toThrow("EXIT:2");
+		reportErrorAndExit(new UsageError("Unknown sort field"), {});
+		expect(process.exitCode).toBe(2);
 	});
 
 	it("caller-supplied hint overrides default hint", () => {
 		const networkErr = new TrongridError("Cannot reach TronGrid API at X", 0);
-		expect(() =>
-			reportErrorAndExit(networkErr, { hint: "explicit caller hint takes priority" }),
-		).toThrow("EXIT:3");
+		reportErrorAndExit(networkErr, { hint: "explicit caller hint takes priority" });
+		expect(process.exitCode).toBe(3);
 		const hintLine = captured.find((l) => l.includes("Hint:"));
 		expect(hintLine).toContain("explicit caller hint takes priority");
 		expect(hintLine).not.toContain("internet connection");
@@ -536,7 +530,8 @@ describe("reportErrorAndExit", () => {
 		const networkErr = new TrongridError("Cannot reach TronGrid API at X", 0, {
 			detail: "ECONNREFUSED",
 		});
-		expect(() => reportErrorAndExit(networkErr, { json: true })).toThrow("EXIT:3");
+		reportErrorAndExit(networkErr, { json: true, verbose: true });
+		expect(process.exitCode).toBe(3);
 		const parsed = JSON.parse(captured[0]);
 		expect(parsed.error).toContain("Cannot reach TronGrid API");
 		expect(parsed.hint).toContain("internet connection");

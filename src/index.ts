@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import { type ApiClient, createClient } from "./api/client.js";
 import { resolveApiKey } from "./auth/store.js";
 import { muted } from "./output/colors.js";
+import { reportErrorAndExit, UsageError } from "./output/format.js";
 import { applyNoColorFromOptions } from "./utils/color.js";
 import { readConfig } from "./utils/config.js";
 import { VERSION } from "./version.js";
@@ -31,14 +32,14 @@ program
 	//   1 — general / unexpected error (thrown by TrongridError with non-auth status)
 	//   2 — usage error (unknown flag / subcommand / missing argument)
 	//   3 — network or auth failure (TrongridError with status 0 / 401 / 403)
-	// This override maps commander's own parse errors to exit code 2.
-	.exitOverride((err) => {
-		const code = err.code ?? "";
-		if (code === "commander.helpDisplayed" || code === "commander.version") {
-			process.exit(0);
-		}
-		process.exit(2);
-	});
+	// Commander writes diagnostics before invoking exitOverride. In JSON mode
+	// let the shared reporter handle the entire error, including implicit help.
+	.configureOutput({
+		writeErr(text) {
+			if (!program.opts<GlobalOptions>().json) process.stderr.write(text);
+		},
+	})
+	.exitOverride();
 
 export interface GlobalOptions {
 	json: boolean;
@@ -122,6 +123,7 @@ registerConfigCommands(program);
 program.hook("preAction", (thisCommand) => {
 	const rootOpts = program.opts<GlobalOptions>();
 	applyNoColorFromOptions(rootOpts);
+	if (rootOpts.json) return;
 	const name = thisCommand.parent?.name() ?? thisCommand.name();
 	if (name === "auth" || name === "config") return;
 	if (!resolveApiKey({ inlineKey: rootOpts.apiKey })) {
@@ -139,4 +141,26 @@ program.action(() => {
 	program.outputHelp();
 });
 
-program.parse();
+program.parseAsync().catch((err) => {
+	const opts = program.opts<GlobalOptions>();
+	if (err instanceof CommanderError) {
+		if (err.exitCode === 0) return;
+		if (!opts.json) {
+			// Commander already wrote the human diagnostic.
+			process.exitCode = 2;
+			return;
+		}
+		const [message, ...suggestions] = err.message.split("\n");
+		const error =
+			err.code === "commander.help"
+				? "Missing or unknown subcommand."
+				: message.replace(/^error: /, "");
+		reportErrorAndExit(new UsageError(error), {
+			json: true,
+			hint:
+				suggestions.join("\n").trim() || "Run with --help to see available commands and options.",
+		});
+		return;
+	}
+	reportErrorAndExit(err, opts);
+});

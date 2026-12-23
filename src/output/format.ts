@@ -228,7 +228,7 @@ export function printError(
 	if (options.json) {
 		const err: Record<string, unknown> = { error: message };
 		if (options.hint) err.hint = options.hint;
-		if (options.upstream) err.upstream = options.upstream;
+		if (options.verbose && options.upstream) err.upstream = options.upstream;
 		console.error(JSON.stringify(err, null, 2));
 	} else {
 		console.error(fail(`Error: ${message}`));
@@ -278,10 +278,10 @@ function defaultHintFor(err: unknown): string | undefined {
 export function reportErrorAndExit(
 	err: unknown,
 	options: { json?: boolean; verbose?: boolean; hint?: string },
-): never {
+): void {
 	const message = err instanceof Error ? err.message : String(err);
 	const upstream =
-		err instanceof TrongridError ? err.upstream : (err as { upstream?: unknown }).upstream;
+		err instanceof TrongridError ? err.upstream : (err as { upstream?: unknown } | null)?.upstream;
 	const hint = options.hint ?? defaultHintFor(err);
 	printError(message, {
 		json: options.json,
@@ -289,8 +289,8 @@ export function reportErrorAndExit(
 		upstream,
 		hint,
 	});
-	const exitCode = resolveExitCode(err);
-	process.exit(exitCode);
+	// Let Node flush stderr before exiting, even for large piped --verbose responses.
+	process.exitCode = resolveExitCode(err);
 }
 
 function resolveExitCode(err: unknown): number {
