@@ -52,45 +52,37 @@ export function renderTransferList(rows: TransferRow[], subjectAddress?: string)
 	console.log(muted(`Found ${rows.length} ${noun}:\n`));
 
 	const header = ["TX", "Time (UTC)", "From", "", "To", "Amount"];
-	const amountNums: string[] = ["Amount"];
-
-	const cells: string[][] = rows.map((r) => {
-		const fromDisplay = truncateAddress(r.from);
-		const toDisplay = truncateAddress(r.to);
+	const amountIdx = header.indexOf("Amount");
+	let numWidth = header[amountIdx].length;
+	let maxUnitWidth = 0;
+	const data = rows.map((r) => {
 		// Extreme values (scam tokens, huge magnitudes) bypass thousands separator
 		// and render in scientific notation per docs/designs/human-display.md §2.3.
 		const amountStr =
 			formatExtremeIfNeeded(r.value, r.value_major) ?? addThousandsSep(r.value_major);
-		amountNums.push(amountStr);
+		const unit = r.token_symbol ?? (r.token_address ? truncateAddress(r.token_address) : "?");
+		numWidth = Math.max(numWidth, amountStr.length);
+		maxUnitWidth = Math.max(maxUnitWidth, unit.length);
+		return { r, amountStr, unit };
+	});
 
+	const cells = data.map(({ r, amountStr, unit }) => {
+		const fromDisplay = truncateAddress(r.from);
+		const toDisplay = truncateAddress(r.to);
 		return [
 			truncateAddress(r.tx_id, 4, 4),
 			formatListTimestamp(r.block_timestamp),
 			subjectAddress && r.from === subjectAddress ? muted(fromDisplay) : fromDisplay,
 			"\u2192",
 			subjectAddress && r.to === subjectAddress ? muted(toDisplay) : toDisplay,
-			amountStr,
+			`${alignNumber(amountStr, numWidth)} ${unit}`,
 		];
 	});
 
-	const allRows = [header, ...cells];
-
-	// Right-align Amount numbers, then append " UNIT" (data rows only).
-	// Unit width varies per row (token_symbol or truncated token_address);
-	// track max so the header can right-align to the full data cell width.
-	const amountIdx = header.indexOf("Amount");
-	const numWidth = Math.max(...amountNums.map((s) => s.length));
-	let maxUnitWidth = 0;
-	for (let i = 1; i < allRows.length; i++) {
-		const row = allRows[i]!;
-		const r = rows[i - 1]!;
-		const unit = r.token_symbol ?? (r.token_address ? truncateAddress(r.token_address) : "?");
-		if (unit.length > maxUnitWidth) maxUnitWidth = unit.length;
-		row[amountIdx] = `${alignNumber(row[amountIdx] ?? "", numWidth)} ${unit}`;
-	}
 	// Right-align header to full data cell width (number + space + widest unit).
-	allRows[0]![amountIdx] = alignNumber(allRows[0]![amountIdx] ?? "", numWidth + 1 + maxUnitWidth);
+	header[amountIdx] = alignNumber(header[amountIdx], numWidth + 1 + maxUnitWidth);
 
+	const allRows = [header, ...cells];
 	const widths = computeColumnWidths(allRows);
 	const lines = renderColumns(allRows, widths);
 	console.log(`  ${muted(lines[0] ?? "")}`);
