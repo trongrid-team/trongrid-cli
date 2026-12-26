@@ -256,6 +256,12 @@ trongrid config get <key>                # Get config value
 trongrid config list                     # Show all config
 ```
 
+### util — Local helpers (no network call)
+
+```bash
+trongrid util addr <input>               # Convert hex <-> Base58, verify checksum and prefix
+```
+
 ---
 
 ## API Mapping
