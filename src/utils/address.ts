@@ -48,6 +48,21 @@ function base58Encode(bytes: Uint8Array): string {
 	);
 }
 
+/** Encode a 21-byte address (network prefix + 20 bytes) with its Base58Check checksum. */
+function encodeBase58Check(addrBytes: Uint8Array): string {
+	// Double SHA256 checksum (first 4 bytes)
+	const hash1 = createHash("sha256").update(addrBytes).digest();
+	const hash2 = createHash("sha256").update(hash1).digest();
+	const checksum = hash2.slice(0, 4);
+
+	// Concatenate address bytes + checksum
+	const payload = new Uint8Array(25);
+	payload.set(addrBytes);
+	payload.set(checksum, 21);
+
+	return base58Encode(payload);
+}
+
 /**
  * Convert an EVM hex address to a TRON Base58Check address.
  *
@@ -77,32 +92,11 @@ export function hexToBase58(hex: string): string {
 		addrBytes[i] = parseInt(normalized.slice(i * 2, i * 2 + 2), 16);
 	}
 
-	// Double SHA256 checksum (first 4 bytes)
-	const hash1 = createHash("sha256").update(addrBytes).digest();
-	const hash2 = createHash("sha256").update(hash1).digest();
-	const checksum = hash2.slice(0, 4);
-
-	// Concatenate address bytes + checksum
-	const payload = new Uint8Array(25);
-	payload.set(addrBytes);
-	payload.set(checksum, 21);
-
-	return base58Encode(payload);
+	return encodeBase58Check(addrBytes);
 }
 
-/**
- * Convert a TRON Base58Check address to the 20-byte address hex string
- * (without any prefix — suitable for ABI parameter encoding).
- *
- * Algorithm:
- *   1. Base58 decode the 25-byte payload (21-byte address + 4-byte checksum).
- *   2. Verify the checksum (double SHA256 of prefix+address, first 4 bytes).
- *   3. Return bytes [1..20] as a lowercase 40-char hex string (no "41" prefix).
- *
- * Throws a plain Error on malformed input (not UsageError) — callers that
- * need a UsageError should wrap this in validateAddress first.
- */
-export function base58ToHex(address: string): string {
+/** Decode a Base58Check address to its 21 bytes (network prefix + 20 bytes) and verify the checksum. */
+function decodeBase58Check(address: string): Uint8Array {
 	// Base58 decode: variable-length big-integer conversion
 	const bytes = [0];
 	for (const char of address) {
@@ -152,8 +146,28 @@ export function base58ToHex(address: string): string {
 		}
 	}
 
-	// Return the 20 address bytes (skip the 0x41 prefix byte) as hex
-	return Array.from(result.slice(1, 21))
+	return addrBytes;
+}
+
+/**
+ * Convert a TRON Base58Check address to the 20-byte address hex string
+ * (without any prefix — suitable for ABI parameter encoding).
+ *
+ * Algorithm:
+ *   1. Base58 decode the 25-byte payload (21-byte address + 4-byte checksum).
+ *   2. Verify the checksum (double SHA256 of prefix+address, first 4 bytes).
+ *   3. Return bytes [1..20] as a lowercase 40-char hex string (no "41" prefix).
+ *
+ * Throws a plain Error on malformed input (not UsageError) — callers that
+ * need a UsageError should wrap this in validateAddress first.
+ */
+export function base58ToHex(address: string): string {
+	// Skip the 0x41 prefix byte
+	return bytesToHex(decodeBase58Check(address).slice(1));
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+	return Array.from(bytes)
 		.map((b) => b.toString(16).padStart(2, "0"))
 		.join("");
 }
@@ -170,4 +184,61 @@ export function validateAddress(address: string): string {
 		);
 	}
 	return address;
+}
+
+const MAINNET_PREFIX = 0x41;
+const LEGACY_TESTNET_PREFIX = 0xa0;
+
+export interface AddressForms {
+	hex: string;
+	base58: string;
+	is_mainnet: boolean;
+}
+
+/**
+ * Convert an address in any supported form to both hex and Base58Check.
+ *
+ * Accepts 34-char Base58, 42-char hex with a 41 or a0 prefix, and 40-char
+ * hex without a prefix (EVM form, treated as mainnet). Hex may start with 0x.
+ * Unlike validateAddress, this verifies the checksum and the network prefix.
+ */
+export function convertAddress(input: string): AddressForms {
+	const bytes = parseAddressBytes(input);
+	return {
+		hex: bytesToHex(bytes),
+		base58: encodeBase58Check(bytes),
+		is_mainnet: bytes[0] === MAINNET_PREFIX,
+	};
+}
+
+function parseAddressBytes(input: string): Uint8Array {
+	const digits = input.replace(/^0x/i, "");
+	if (/^[0-9a-fA-F]+$/.test(digits) && (digits.length === 40 || digits.length === 42)) {
+		const bytes = Uint8Array.from(
+			Buffer.from(digits.length === 40 ? `41${digits}` : digits, "hex"),
+		);
+		assertNetworkPrefix(bytes);
+		return bytes;
+	}
+	if (input.length !== 34) {
+		throw new UsageError("input length not 21 bytes (hex) or 34 characters (base58)");
+	}
+
+	let bytes: Uint8Array;
+	try {
+		bytes = decodeBase58Check(input);
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		throw new UsageError(message.includes("checksum") ? "base58 checksum mismatch" : message);
+	}
+	assertNetworkPrefix(bytes);
+	return bytes;
+}
+
+function assertNetworkPrefix(bytes: Uint8Array): void {
+	if (bytes[0] !== MAINNET_PREFIX && bytes[0] !== LEGACY_TESTNET_PREFIX) {
+		throw new UsageError(
+			`not a TRON address: network prefix is 0x${bytesToHex(bytes.slice(0, 1))}, expected 0x41 or 0xa0`,
+		);
+	}
 }

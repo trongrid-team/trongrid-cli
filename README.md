@@ -42,6 +42,9 @@ trongrid tx view <hash>
 
 # Latest block (irreversible / confirmed view)
 trongrid block latest --confirmed
+
+# Convert an address between hex and Base58 (local, no network call)
+trongrid util addr 41a614f803b6fd780986a42c78ec9c7f77e6ded13c
 ```
 
 ## For AI Agents

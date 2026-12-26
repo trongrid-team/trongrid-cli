@@ -95,6 +95,7 @@ import { registerContractTxsCommand } from "./commands/contract/txs.js";
 import { registerContractCommands, registerContractViewCommand } from "./commands/contract/view.js";
 import { registerTokenCommands } from "./commands/token/view.js";
 import { registerTxCommands } from "./commands/tx/view.js";
+import { registerUtilCommands } from "./commands/util/addr.js";
 
 const block = registerBlockCommands(program);
 registerBlockViewCommand(block, program);
@@ -118,10 +119,11 @@ registerContractResourcesCommand(contract, program);
 registerContractDelegationsCommand(contract, program);
 registerTokenCommands(program);
 registerTxCommands(program);
+registerUtilCommands(program);
 registerAuthCommands(program);
 registerConfigCommands(program);
 
-program.hook("preAction", (thisCommand) => {
+program.hook("preAction", (_program, actionCommand) => {
 	const rootOpts = program.opts<GlobalOptions>();
 	applyNoColorFromOptions(rootOpts);
 	if (!Object.hasOwn(NETWORK_URLS, rootOpts.network)) {
@@ -130,8 +132,8 @@ program.hook("preAction", (thisCommand) => {
 		);
 	}
 	if (rootOpts.json) return;
-	const name = thisCommand.parent?.name() ?? thisCommand.name();
-	if (name === "auth" || name === "config") return;
+	const name = actionCommand.parent?.name();
+	if (name === "auth" || name === "config" || name === "util") return;
 	if (!resolveApiKey({ inlineKey: rootOpts.apiKey })) {
 		console.error(muted('Tip: Run "trongrid auth login" for 5x faster rate limits.\n'));
 	}
